@@ -11,8 +11,9 @@ public static class WeaponSystem
     /// <summary>
     /// Attempts to fire. Returns the shooter's updated state (cooldown reset on success) and,
     /// if the shot lands on the target, a HitEvent. Hit test is a simple forward-cone + range
-    /// check against the target's current authoritative position - deliberately simple (see
-    /// README stretch goals for lag-compensated raycasting against a rewound target position).
+    /// check against the target's current authoritative position - deliberately simple.
+    /// Lag-compensated raycasting against a rewound target position is not implemented (see the
+    /// Limitations section of the README).
     /// </summary>
     public static (PlayerState shooter, HitEvent? hit) TryFire(
         PlayerId shooterId,

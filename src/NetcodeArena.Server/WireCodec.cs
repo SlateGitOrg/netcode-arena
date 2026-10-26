@@ -10,7 +10,7 @@ namespace NetcodeArena.Server;
 /// I/O - <see cref="NetcodeArena.Core"/> stays pure C# with zero knowledge of sockets, which is
 /// what keeps <c>NetcodeArena.Core.Tests</c> runnable with no network. A real production codec
 /// would add a version byte and length-prefixing for forward compatibility; kept out here to
-/// keep the demo readable (see README stretch goals).
+/// keep the demo readable (see the Limitations section of the README).
 /// </summary>
 public static class WireCodec
 {

@@ -31,9 +31,6 @@ jobs:
   docker-build:
     name: "Docker build (headless server image)"
     runs-on: ubuntu-latest
-    # Informational only - proves the Dockerfile is valid without gating the required unit
-    # tests above on a Docker daemon (which offline dev environments may not have running).
-    continue-on-error: true
     steps:
       - name: "Checkout"
         uses: actions/checkout@v4

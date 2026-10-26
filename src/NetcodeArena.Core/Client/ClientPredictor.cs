@@ -5,7 +5,7 @@ namespace NetcodeArena.Core.Client;
 /// <summary>
 /// Client-side prediction + server reconciliation for the LOCAL player only.
 ///
-/// Design decision (documented in README): the client predicts its own movement and weapon
+/// Design decision: the client predicts its own movement and weapon
 /// cooldown immediately on input, for zero-latency-feeling controls, but it never predicts
 /// damage to itself or its opponent - health changes are applied only when they arrive in an
 /// authoritative snapshot. This mirrors how real competitive shooters treat "hit confirmation"

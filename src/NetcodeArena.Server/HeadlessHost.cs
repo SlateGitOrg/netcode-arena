@@ -19,8 +19,7 @@ namespace NetcodeArena.Server;
 /// Seat assignment is intentionally the simplest thing that works for a 2-player arena: the
 /// first distinct remote endpoint to send a packet becomes PlayerA, the second becomes
 /// PlayerB, further endpoints are ignored. Real matchmaking (queueing, session tokens, more
-/// than one concurrent match per process) is a documented stretch goal, not built - see
-/// README.
+/// than one concurrent match per process) is not implemented; see the Limitations section of the README.
 /// </summary>
 public sealed class HeadlessHost : IDisposable
 {

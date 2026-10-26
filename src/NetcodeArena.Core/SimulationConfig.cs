@@ -19,7 +19,7 @@ public static class SimulationConfig
     public const float PlayerRadius = 0.5f;
 
     // Weapon: a hitscan "blaster" with a cooldown, fixed range and damage. Simple but real -
-    // the reconciliation-worthy part is movement + timing, not weapon variety (see README scope).
+    // the reconciliation-worthy part is movement + timing, not weapon variety (see the README Limitations section).
     public const float WeaponCooldownSeconds = 0.35f;
     public const float WeaponRange = 14f;
     public const float WeaponDamage = 18f;

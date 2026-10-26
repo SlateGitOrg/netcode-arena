@@ -86,7 +86,10 @@ Using the core library directly:
 var predictor = new ClientPredictor(initialState);
 
 // each client tick: predict now and send the input to the server
-PlayerInput input = predictor.ApplyInput(clientTick, move, aimDirection, fire);
+uint clientTick = 42;
+var move = new Vector2F(1f, 0f);
+var aimDirection = new Vector2F(1f, 0f);
+PlayerInput input = predictor.ApplyInput(clientTick, move, aimDirection, fire: true);
 
 // when an authoritative state for this player arrives
 bool mispredicted = predictor.Reconcile(authoritativeState);
