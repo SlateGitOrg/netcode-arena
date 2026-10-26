@@ -1,107 +1,133 @@
 # netcode-arena
 
-**Server-authoritative multiplayer netcode, built from scratch: client-side prediction, server reconciliation, and snapshot interpolation — proven under injected latency and packet loss, not just on a LAN.**
+Server-authoritative multiplayer netcode in C#: client-side prediction, server reconciliation and snapshot interpolation, tested under injected latency and packet loss.
 
-![netcode-arena](assets/hero.png)
+[![CI](https://github.com/SlateGitOrg/netcode-arena/actions/workflows/ci.yml/badge.svg)](https://github.com/SlateGitOrg/netcode-arena/actions/workflows/ci.yml)
 
-## The real problem
+## Why
 
-Most solo game-dev portfolios that claim "multiplayer" are naive state sync: send my position, render whatever I last received. That falls apart the moment there's real internet latency — every player feels their own character lag behind their input, and remote players teleport between updates. Studios building competitive or co-op games actually need **rollback-style prediction**: the local player must feel instant, the remote player must look smooth, and the server must stay the single source of truth that both reconcile against. This is one of the hardest, most interview-relevant skills in game networking, and few candidates can show working code for it — most can only describe it.
+Naive multiplayer sends the local position and renders whatever arrived last. With real internet latency the local player feels their own character lag behind their input, and remote players teleport between updates. The standard fix is to predict locally, let the server stay the single source of truth, and reconcile the two: the local player feels instant, the remote player looks smooth, and errors correct themselves instead of accumulating.
 
-`netcode-arena` is a 2-player top-down arena (movement + one hitscan weapon) that implements the real thing end to end:
+`netcode-arena` is a 2-player top-down arena (movement plus one hitscan weapon) that implements that loop end to end, with a headless UDP dedicated server and an offline test harness that simulates a lossy network deterministically.
 
-- **Client-side prediction** — the local player moves instantly on input, before any server round trip.
-- **Server reconciliation** — when an authoritative snapshot arrives, the client rewinds to it and replays any inputs the server hasn't acknowledged yet, so prediction errors self-correct instead of accumulating.
-- **Snapshot interpolation** — the remote player is rendered by interpolating between two buffered server snapshots on a small delay, which absorbs jitter without ever guessing (extrapolating) through a wall.
-- **A headless, Dockerized dedicated server** — the authoritative simulation runs standalone over UDP, with no game engine required to host a match.
+## Features
 
-## How it works
+- **Client-side prediction**: the local player moves on input, before any server round trip.
+- **Server reconciliation**: on each authoritative snapshot the client snaps to the server state and replays the inputs the server has not yet acknowledged.
+- **Snapshot interpolation**: the remote player is rendered 100 ms in the past by interpolating between two buffered snapshots, and holds its last position rather than extrapolating when the buffer runs dry.
+- **Shared deterministic simulation**: the same `ArenaSimulation.Step` runs in the client predictor and the server tick.
+- **Server-only damage**: health changes only when an authoritative snapshot says so; the client predicts movement and weapon cooldown, never hits.
+- **Headless UDP server**: fixed 30 tick/s loop, 20 snapshot/s broadcast, no game engine required.
+- **Deterministic network simulator**: `SimulatedNetworkChannel<T>` injects seeded latency, jitter and packet loss.
 
-The engine-agnostic simulation core (`NetcodeArena.Core`) is pure C# with zero engine or socket dependencies — the exact same `ArenaSimulation.Step` function runs inside the client's prediction and inside the server's authoritative tick, which is what makes reconciliation trustworthy: given identical `(state, input)`, both sides produce identical output.
+## Architecture
 
 ```mermaid
 sequenceDiagram
-    participant P as Player Input
-    participant C as Client (ClientPredictor)
-    participant N as Network (latency + loss)
-    participant S as Server (ServerWorld, authoritative)
-    participant R as Remote Player Render (SnapshotInterpolationBuffer)
+    participant P as Player input
+    participant C as Client<br/>ClientPredictor
+    participant N as Network<br/>latency and loss
+    participant S as Server<br/>ServerWorld
+    participant R as Remote render<br/>SnapshotInterpolationBuffer
 
-    P->>C: move + aim + fire (tick T)
-    C->>C: Predict() - apply input locally now<br/>render local player instantly
-    C->>N: send PlayerInput(seq, T)
-    N-->>S: deliver (after simulated latency / drop)
-    S->>S: ServerWorld.Tick() - authoritative ArenaSimulation.Step
-    S->>N: broadcast WorldSnapshot(tick, A, B)
-    N-->>C: deliver snapshot (after simulated latency / drop)
-    C->>C: Reconcile() - snap to server state,<br/>replay any un-acked pending inputs
-    S->>N: broadcast WorldSnapshot (remote player state)
-    N-->>R: deliver snapshot
-    R->>R: buffer snapshot, sample at (now - interpolation delay)<br/>interpolate between two real snapshots
-    R->>R: render smooth remote player position
+    P->>C: move, aim, fire (tick T)
+    C->>C: ApplyInput: predict locally and render now
+    C->>N: PlayerInput(seq, T)
+    N-->>S: deliver after simulated latency or drop
+    S->>S: Tick: authoritative ArenaSimulation.Step
+    S->>N: WorldSnapshot(tick, A, B)
+    N-->>C: deliver snapshot
+    C->>C: Reconcile: snap to server state,<br/>replay un-acked inputs
+    N-->>R: deliver snapshot (remote player)
+    R->>R: buffer, sample at now minus interpolation delay
 ```
 
-The predict → send → reconcile loop runs for the **local** player; the same server snapshots feed the **remote** player's interpolation buffer on a short rendering delay, so both players look responsive without either side trusting the network to be clean.
-
-**Design decisions worth knowing:**
-- The client predicts its own movement and weapon cooldown for instant feedback, but never predicts *damage* — health only changes when an authoritative snapshot says so, exactly like how competitive shooters treat hit confirmation as server-only truth.
-- If a player's input queue runs dry (loss/latency spike), the server holds that player in place rather than extrapolating them through geometry — the same "don't guess past what you know" philosophy used by the interpolation buffer on the render side.
-- The `NetcodeArena.Server` process is a small real UDP host (see `HeadlessHost`/`WireCodec`) that runs the fixed-tick authoritative loop and broadcasts snapshots — enough to prove the core simulation is genuinely playable over a network, not just testable in memory.
-
-### Scope note: the Unity layer is intentionally thin/optional
-
-This repo is engine-agnostic by design — `NetcodeArena.Core` has no Unity, no `MonoBehaviour`, no engine types anywhere. A Unity (or any engine) front end would be a thin presentation layer: read local input, call `ClientPredictor`, render `SnapshotInterpolationBuffer` output, and talk to the headless server over UDP using the same wire format as `NetcodeArena.Server`. That presentation layer is **not built** in this repo (Unity isn't part of the build/test toolchain here) — the deliverable is the hard part: a correct, tested prediction/reconciliation/interpolation core plus a working headless server.
-
-**Documented stretch goals (designed, not implemented):**
-- Lag-compensated hit detection (rewinding the target to where the shooter saw them, not where they are now).
-- Real matchmaking/session management (this server assigns the first two UDP endpoints it sees to a single match; no queueing, no lobbies, no more than one match per process).
+`NetcodeArena.Core` is pure C# with no engine or socket dependencies. Because the client and the server run the identical `ArenaSimulation.Step` on the same `(state, input)`, reconciliation converges: a prediction error can only come from inputs the client has not yet had acknowledged. The local player runs the predict, send, reconcile loop; the remote player is fed from the same snapshots through the interpolation buffer.
 
 ## Quick start
 
-Requires the .NET 7+ SDK. No Docker, no Unity, and no network access are required to build or test.
+Prerequisite: .NET 7 SDK or newer. No Docker, game engine or network access is needed to build or test.
 
 ```bash
-# Restore, build everything (Core + Server + Tests)
-dotnet build
+git clone https://github.com/SlateGitOrg/netcode-arena.git
+cd netcode-arena
 
-# Run the full offline test suite (client-side prediction, reconciliation under injected
-# latency/packet loss, snapshot interpolation, weapon system, movement) - no sockets opened.
-dotnet test
+dotnet build NetcodeArena.sln -c Release
+dotnet test tests/NetcodeArena.Core.Tests -c Release
 ```
 
-Run the headless dedicated server locally (optional; not required for tests):
+Run the dedicated server (UDP port 7777 by default; pass another port as the argument):
 
 ```bash
-dotnet run --project src/NetcodeArena.Server -- 7777
+dotnet run --project src/NetcodeArena.Server -c Release -- 7777
 ```
 
-Or build/run it in Docker:
+Or in Docker:
 
 ```bash
 docker build -t netcode-arena-server .
 docker run --rm -p 7777:7777/udp netcode-arena-server
 ```
 
+## Usage
+
+Server output on startup, with no clients connected yet:
+
+```
+[netcode-arena] headless server starting on udp/7777 (30 tick/s, 20 snapshot/s)
+[netcode-arena] tick=150 uptime=00:04 seats=0/2 A.hp=100 B.hp=100
+```
+
+The first two distinct UDP endpoints that send a packet take seats A and B. Packets use the layout in `WireCodec`.
+
+Using the core library directly:
+
+```csharp
+var predictor = new ClientPredictor(initialState);
+
+// each client tick: predict now and send the input to the server
+PlayerInput input = predictor.ApplyInput(clientTick, move, aimDirection, fire);
+
+// when an authoritative state for this player arrives
+bool mispredicted = predictor.Reconcile(authoritativeState);
+```
+
+## How it works
+
+- **Prediction.** `ClientPredictor.ApplyInput` steps the local state and keeps the input in a pending list, tagged with a sequence number.
+- **Reconciliation.** `Reconcile` takes the server's state, drops pending inputs up to the last sequence the server processed (`Step` tracks it per player), then replays the remainder on top. `MispredictionCount` and `ReconciliationCount` expose how often the correction was non-trivial.
+- **Interpolation.** `SnapshotInterpolationBuffer` keeps snapshots sorted by tick, ignores duplicates, tolerates out-of-order arrival, and lerps between the two snapshots that bracket `now - InterpolationDelaySeconds`.
+- **Starvation.** If a player's input queue is empty on a server tick, the server holds that player in place rather than guessing a movement.
+- **Weapon.** A hitscan blaster with 14 unit range, an aim cone, a 0.35 s cooldown and 18 damage against 100 health. All constants live in `SimulationConfig`, the single source of truth shared by client and server.
+
+## Testing
+
+```bash
+dotnet test tests/NetcodeArena.Core.Tests -c Release
+```
+
+42 xUnit tests, fully offline (seeded RNG, no wall-clock waits, no sockets):
+
+- `ReconciliationUnderNetworkConditionsTests` drives a full predict, send, reconcile loop through `SimulatedNetworkChannel<T>` at several loss and latency settings (up to 30% loss and 3 to 12 ticks of latency) and asserts the client converges to the server position once the network drains.
+- `SnapshotInterpolationBufferTests` cover interpolation, the configured delay, out-of-order and duplicate snapshots, and holding on underrun.
+- `ClientPredictorTests`, `ArenaSimulationTests`, `WeaponSystemTests`, `PlayerMovementTests` and `SimulatedNetworkChannelTests` cover the pieces individually, including determinism.
+
 ## Project layout
 
 ```
-src/NetcodeArena.Core/       Pure C# simulation: movement, weapon, prediction, reconciliation,
-                              snapshot interpolation, and a deterministic simulated network
-                              channel used by the test suite to inject latency/loss.
-src/NetcodeArena.Server/     Headless UDP dedicated server (HeadlessHost) that runs the fixed-
-                              tick authoritative loop and broadcasts snapshots.
-tests/NetcodeArena.Core.Tests/  xUnit suite - runs fully offline, no Unity/Docker/network.
+src/NetcodeArena.Core/       simulation, prediction, reconciliation, interpolation,
+                             simulated network channel
+src/NetcodeArena.Server/     headless UDP host (HeadlessHost, WireCodec, Program)
+tests/NetcodeArena.Core.Tests/  xUnit suite and network harness
+Dockerfile                   headless server image
 ```
 
-## Testing approach
+## Limitations
 
-`ReconciliationUnderNetworkConditionsTests` is the centerpiece: it drives a full client-predicts
-/ server-authoritative / client-reconciles loop through `SimulatedNetworkChannel<T>` — a
-seeded, deterministic stand-in for a lossy UDP link — with real injected latency and packet
-loss, then asserts the client's predicted position converges back to the server's authoritative
-position once the network drains. `SnapshotInterpolationBufferTests` cover deterministic
-interpolation, jitter-tolerant buffering, and buffer-underrun holding. All tests are
-reproducible (seeded RNG, no wall-clock waits, no sockets).
+- No game client or engine front end is included; `NetcodeArena.Core` is designed so one can be a thin layer over `ClientPredictor` and `SnapshotInterpolationBuffer`.
+- No lag-compensated hit detection: hits are resolved against the target's current server position.
+- No matchmaking: one match per server process, seats go to the first two UDP endpoints seen.
+- The UDP wire format has no authentication, encryption or reliability layer.
 
 ## License
 
